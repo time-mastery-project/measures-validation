@@ -332,6 +332,18 @@ build_ss_intervals_one <- function(m, a, sp, dat_pa) {
     }
   }
   
+  # Bounded task range (TD ratio 1-3): clip intervals to the measurable range,
+  # SS whose interval lies entirely outside it are not attainable at this age (NA)
+  if (sp$raw_type == "continuous" && is.finite(sp$abs_max)) {
+    out <- out %>%
+      mutate(
+        raw_min = pmax(raw_min, sp$abs_min),
+        raw_max = pmin(raw_max, sp$abs_max),
+        raw_min = ifelse(raw_min >= sp$abs_max | raw_max <= sp$abs_min, NA, raw_min),
+        raw_max = ifelse(is.na(raw_min), NA, raw_max)
+      )
+  }
+  
   out %>% select(measure, age, ss_1_19, raw_min, raw_max)
 }
 
@@ -386,7 +398,8 @@ if (any(coverage$n_rows != 19)) {
 }
 
 # Check: for continuous measures, no NA allowed in intervals
-cont_measures <- specs %>% filter(raw_type == "continuous") %>% pull(measure)
+# (except measures with a bounded range, e.g. TD, where some SS are not attainable)
+cont_measures <- specs %>% filter(raw_type == "continuous", !is.finite(abs_max)) %>% pull(measure)
 
 bad_cont <- ss_to_raw_intervals %>%
   filter(measure %in% cont_measures) %>%

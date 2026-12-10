@@ -150,8 +150,6 @@ MEASURES <- list(
   TE_BOAT = "TE_Barca_dd",
   TE_THIEF = "TE_Ladro_dd",
   TD = "TD",
-  CHILD_ORIENTATION = "OTm_orientation",
-  CHILD_MANAGEMENT = "OTm_management",
   CHILD_TOTAL = "OTm_total",
   PARENT_TOTAL = "QST_parent_total",
   TEACHER_TOTAL = "QST_teacher_total"
@@ -300,6 +298,10 @@ lookup_z_from_grid <- function(measure, age_grid_value, raw_value) {
   if (!is.finite(age_in) || !is.finite(raw_in)) return(list(z = NA_real_, note = NA_character_))
   
   age_min <- min(ages); age_max <- max(ages)
+  # TMOQ_c norms cover only the ages represented in grades 3-5 (revision R3): no extrapolation
+  if (measure == "OTm_total" && (age_in < age_min - 1e-6 || age_in > age_max + 1e-6)) {
+    return(list(z = NA_real_, note = "age outside the TMOQ_c normative range (8;0-11;6)"))
+  }
   age_cap <- clamp(age_in, age_min, age_max)
   age_clamped <- !isTRUE(all.equal(age_in, age_cap))
   
@@ -342,6 +344,9 @@ lookup_z_from_grid <- function(measure, age_grid_value, raw_value) {
   outside <- character(0)
   if (age_clamped) outside <- c(outside, "age outside norms range")
   if (raw_clamped) outside <- c(outside, "raw outside norms range")
+  # Ages with fewer than 30 children per half-year in the normative sample (revision R3): norms less precise
+  few <- age_in < 7 || age_in >= 11 || (measure == "QST_parent_total" && age_in >= 10)
+  if (few) outside <- c(outside, "few normative data at this age (N < 30 per half-year), interpret with caution")
   note <- if (length(outside)) paste(outside, collapse = ", ") else NA_character_
   
   list(z = z, note = note)
@@ -391,7 +396,8 @@ score_td_from_csv <- function(path) {
   ratios <- ratios[is.finite(ratios)]
   if (length(ratios) < 1) stop("TD has no reversals left after dropping the first two.")
   
-  last_n <- min(6, length(ratios))
+  # historical rule used for RatioTD and for the norms: last seven reversals (all if seven or fewer)
+  last_n <- min(7, length(ratios))
   score <- mean(tail(ratios, last_n))
   
   list(
@@ -559,12 +565,12 @@ ui <- fluidPage(
       
       tags$hr(),
       h4("Child questionnaire"),
-      numericInput("child_orientation", "Time orientation, raw", value = NA, min = 0),
-      numericInput("child_management", "Time management, raw", value = NA, min = 0),
-      numericInput("child_total", "Total, raw, auto computed if both domains are provided", value = NA, min = 0),
+      helpText("Total score only (0-16). Norms cover ages 8;0 to 11;6 (grades 3-5)."),
+      numericInput("child_total", "Total, raw", value = NA, min = 0),
       
       tags$hr(),
       h4("Parent questionnaire"),
+      helpText("Caution: the total combines two weakly related components (time-management difficulties and time knowledge). Use for research and descriptive purposes only, not for individual clinical decisions."),
       numericInput("parent_total", "Total, raw", value = NA, min = 0),
       
       tags$hr(),
@@ -737,6 +743,14 @@ server <- function(input, output, session) {
       td_raw <- to_num(input$td_manual)
       info_msgs <- c(info_msgs, sprintf("TD, manual entry used, Ratio = %.3f.", td_raw))
     }
+    # TD ratio range of the task is 1-3 (small tolerance for rounding)
+    if (is.finite(td_raw) && (td_raw < 0.995 || td_raw > 3.005)) {
+      warn_msgs <- c(warn_msgs, sprintf("TD, Ratio = %.3f is outside the range of the task (1-3), not scored.", td_raw))
+      td_raw <- NA_real_
+    }
+    if (is.finite(td_raw) && td_raw >= 2.995) {
+      warn_msgs <- c(warn_msgs, "TD, Ratio at the maximum of the task (3): performance is at the limit of what the task can measure, the scaled score is the lowest attainable at this age.")
+    }
     
     # TR: upload is required for the new per-duration procedure
     tr_overall_devabs <- NA_real_
@@ -812,73 +826,9 @@ server <- function(input, output, session) {
     te_boat <- to_num(input$te_boat)
     te_thief <- to_num(input$te_thief)
     
-    # Child questionnaire, smart resolution of Total vs domains
-    child_orientation <- to_num(input$child_orientation)
-    child_management <- to_num(input$child_management)
-    child_total_entered <- to_num(input$child_total)
-    
-    have_o <- is.finite(child_orientation)
-    have_m <- is.finite(child_management)
-    have_t <- is.finite(child_total_entered)
-    
-    child_total_used <- NA_real_
+    # Child questionnaire: total only (revision R3, subscale norms removed)
+    child_total_used <- to_num(input$child_total)
     child_total_note <- NA_character_
-    
-    if (have_o && have_m) {
-      total_calc <- child_orientation + child_management
-      child_total_used <- total_calc
-      
-      if (!have_t) {
-        info_msgs <- c(info_msgs, sprintf("Child questionnaire, total computed as the sum of domains, Total = %.0f.", total_calc))
-        child_total_note <- "Total computed from domains"
-      } else {
-        if (!isTRUE(all.equal(child_total_entered, total_calc))) {
-          warn_msgs <- c(
-            warn_msgs,
-            sprintf(
-              "Child questionnaire, entered Total (%.0f) differs from the sum of domains (%.0f). The app uses the sum of domains for internal consistency.",
-              child_total_entered, total_calc
-            )
-          )
-          child_total_note <- "Total computed from domains, manual total ignored"
-        } else {
-          child_total_note <- "Total confirmed as sum of domains"
-        }
-      }
-      
-    } else if (have_t) {
-      child_total_used <- child_total_entered
-      child_total_note <- "Total entered by user"
-      
-      if (have_o || have_m) {
-        miss <- character(0)
-        if (!have_o) miss <- c(miss, "Time orientation")
-        if (!have_m) miss <- c(miss, "Time management")
-        warn_msgs <- c(
-          warn_msgs,
-          paste0(
-            "Child questionnaire, domains are incomplete, the app uses the entered total for scoring. Missing: ",
-            paste(miss, collapse = ", "),
-            "."
-          )
-        )
-      }
-      
-    } else {
-      if (have_o || have_m) {
-        miss <- character(0)
-        if (!have_o) miss <- c(miss, "Time orientation")
-        if (!have_m) miss <- c(miss, "Time management")
-        warn_msgs <- c(
-          warn_msgs,
-          paste0(
-            "Child questionnaire, total cannot be computed because a domain score is missing. Missing: ",
-            paste(miss, collapse = ", "),
-            "."
-          )
-        )
-      }
-    }
     
     parent_total <- to_num(input$parent_total)
     teacher_total <- to_num(input$teacher_total)
@@ -943,8 +893,6 @@ server <- function(input, output, session) {
     ))
     results <- bind_rows(results, add_row("Time Discrimination", td_raw, MEASURES$TD))
     
-    results <- bind_rows(results, add_row("Child questionnaire, Time orientation", child_orientation, MEASURES$CHILD_ORIENTATION))
-    results <- bind_rows(results, add_row("Child questionnaire, Time management", child_management, MEASURES$CHILD_MANAGEMENT))
     results <- bind_rows(results, add_row("Child questionnaire, Total", child_total_used, MEASURES$CHILD_TOTAL, extra_note = child_total_note))
     
     results <- bind_rows(results, add_row("Parent questionnaire, Total", parent_total, MEASURES$PARENT_TOTAL))

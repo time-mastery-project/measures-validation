@@ -110,6 +110,27 @@ stopifnot(file.exists(NORMS_LOOKUP))
 
 dat_raw <- read_excel(DATA_XLSX)
 dat <- as.data.frame(dat_raw)
+dat <- dat[!is.na(dat$Class), ]   # N = 700, as in 01_build_normPercTabs_full.R
+
+# Age correction (revision R3), as in 01_build_normPercTabs_full.R
+dob_fix <- c(MCA816 = "2016-08-01", DCA913 = "2013-09-01")
+for (k in names(dob_fix)) {
+  i <- which(dat$Code == k)
+  dat$Age[i] <- as.numeric(as.Date(format(dat$DOTcoll[i], "%Y-%m-%d")) - as.Date(dob_fix[k])) / 365
+}
+
+# Time Discrimination (revision R3): RatioTD missing or mistyped in the database replaced by the score
+# recomputed from the raw PsychoPy file (see R/00_rescore_TD_from_raw.R)
+td_fix <- read.csv(here("scoring/TD_RatioTD_rescored.csv"))
+td_fix <- td_fix[td_fix$action != "keep", ]
+dat$RatioTD[match(td_fix$Code, dat$Code)] <- td_fix$RatioTD_R3
+
+# Child questionnaire (revision R3): items OTm_12 and OTm_14 recoded for the affected children
+# (see R/00_recode_OTm_items12_14.R)
+otm_fix <- read.csv(here("scoring/OTm_items12_14_recoded.csv"))
+i <- match(otm_fix$Code, dat$Code)
+dat$OTm_12[i] <- otm_fix$OTm_12_R3
+dat$OTm_14[i] <- otm_fix$OTm_14_R3
 names(dat) <- normalize_names(names(dat))
 
 norms <- read_csv(NORMS_LOOKUP, show_col_types = FALSE)
@@ -137,6 +158,8 @@ lookup_z_aligned <- function(measure, age, raw) {
   ages <- sort(unique(dfm$age))
   if (!length(ages)) return(NA_real_)
   
+  # TMOQ_c norms cover only the ages represented in grades 3-5 (revision R3): no extrapolation
+  if (measure == "OTm_total" && (age < min(ages) - 0.125 || age > max(ages) + 0.125)) return(NA_real_)
   age_cap <- clamp(age, min(ages), max(ages))
   a_near <- nearest_age(age_cap, ages)
   if (!is.finite(a_near)) return(NA_real_)
@@ -180,7 +203,7 @@ td_col <- pick_col(dat, c("ratiotd", "ratio_td", "td_ratio", "td", "ratio"))
 
 child_col <- pick_col(dat, c("otm_total", "tmoq_c_total", "tmoq_children_total", "tmoq_c", "tmoqc_total"))
 parent_col <- pick_col(dat, c("qstp_total_parent", "qst_parent_total", "tmoq_p_total", "tmoq_parent_total", "tmoq_p"))
-teacher_col <- pick_col(dat, c("qstp_total_teacher", "qst_teacher_total", "tmoq_t_total", "tmoq_teacher_total", "tmoq_t"))
+teacher_col <- pick_col(dat, c("qstm_total_teacher", "qst_teacher_total", "tmoq_t_total", "tmoq_teacher_total", "tmoq_t"))
 
 cat("Matched columns:\n")
 cat("  Age:", age_col$name, "\n")

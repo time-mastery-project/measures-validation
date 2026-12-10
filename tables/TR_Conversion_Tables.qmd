@@ -68,6 +68,9 @@ for (a in ages) {
   dat_a <- intervals_tr2 %>% filter(age == a)
 
   cat(sprintf("\\section*{Et\\`a %s anni}\n\n", a))
+  # same flag as the Shiny app: fewer than 30 children per half-year of age
+  if (a < 7 || a >= 11)
+    cat("\\noindent\\textbf{Attenzione:} a questa et\\`a i dati normativi sono pochi (meno di 30 bambini per semestre); interpretare con cautela.\n\n")
 
   # TR items 2..6
   tr_2_6 <- paste0("TR ", 2:6)
