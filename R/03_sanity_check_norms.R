@@ -88,8 +88,13 @@ miss <- setdiff(needed_ssint, names(ssint))
 if (length(miss) > 0)
   fail(paste("ss_to_raw_intervals.csv missing columns:", paste(miss, collapse = ", ")))
 
-if (anyNA(ssint$raw_min) || anyNA(ssint$raw_max))
-  fail("NA found in SS->raw intervals")
+# For integer-valued measures some SS cannot be reached by any raw score: 02 writes NA intervals
+# (shown as "-" in the tables). They are skipped here; each measure x age must keep at least one interval.
+na_int <- is.na(ssint$raw_min) | is.na(ssint$raw_max)
+if (any(is.na(ssint$raw_min) != is.na(ssint$raw_max)))
+  fail("SS->raw intervals with only one bound missing")
+message("SS not reachable by any raw score (NA intervals, skipped): ", sum(na_int))
+ssint <- ssint[!na_int, ]
 
 if (any(ssint$raw_min > ssint$raw_max))
   fail("Found SS->raw intervals with raw_min > raw_max")
@@ -154,13 +159,13 @@ for (m in unique(ssint$measure)) {
       
       if (sp$direction_flag == "lower_better") {
         # higher SS = better -> raw must decrease
-        if (any(diff(sub$raw_min) > 1e-8))
+        if (any(diff(na.omit(sub$raw_min)) > 1e-8))
           fail(paste("Non-monotone SS->raw (raw_min) for", m, "age", a))
       }
       
       if (sp$direction_flag == "higher_better") {
         # higher SS = better -> raw must increase
-        if (any(diff(sub$raw_max) < -1e-8))
+        if (any(diff(na.omit(sub$raw_max)) < -1e-8))
           fail(paste("Non-monotone SS->raw (raw_max) for", m, "age", a))
       }
     }

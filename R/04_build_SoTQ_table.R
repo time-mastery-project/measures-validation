@@ -28,10 +28,8 @@ suppressPackageStartupMessages({
 # -----------------------------
 NORMS_LOOKUP <- here("scoring", "norms_lookup.csv")
 
-# Pick the latest Database_Time_*.xlsx in data/
-db_files <- list.files(here("data"), pattern = "^Database_Time_.*\\.xlsx$", full.names = TRUE)
-if (!length(db_files)) stop("No Database_Time_*.xlsx found in data/.", call. = FALSE)
-DATA_XLSX <- db_files[which.max(file.info(db_files)$mtime)]
+# Dataset of the paper (revision R3: fixed file, no longer the most recent by mtime)
+DATA_XLSX <- here("data", "Database_Time_16_05_25_PD_MI.xlsx")
 
 OUT_TABLE    <- here("scoring", "SoT_totalConversionTable.csv")
 OUT_SPREAD   <- here("scoring", "SoTQ_profileSpreadThreshold.csv")
@@ -109,6 +107,8 @@ lookup_z_aligned <- function(norms, measure, age, raw) {
   ages <- sort(unique(dfm$age))
   if (!length(ages)) return(NA_real_)
   
+  # TMOQ_c norms cover only the ages represented in grades 3-5 (revision R3): no extrapolation
+  if (measure == "OTm_total" && (age < min(ages) - 0.125 || age > max(ages) + 0.125)) return(NA_real_)
   age_cap <- clamp(age, min(ages), max(ages))
   a_near <- nearest_age(age_cap, ages)
   if (!is.finite(a_near)) return(NA_real_)
@@ -148,6 +148,27 @@ if (!file.exists(NORMS_LOOKUP)) stop("Missing norms lookup: ", NORMS_LOOKUP, cal
 
 dat_raw <- read_excel(DATA_XLSX)
 dat <- as.data.frame(dat_raw)
+dat <- dat[!is.na(dat$Class), ]   # N = 700, as in 01_build_normPercTabs_full.R
+
+# Age correction (revision R3), as in 01_build_normPercTabs_full.R
+dob_fix <- c(MCA816 = "2016-08-01", DCA913 = "2013-09-01")
+for (k in names(dob_fix)) {
+  i <- which(dat$Code == k)
+  dat$Age[i] <- as.numeric(as.Date(format(dat$DOTcoll[i], "%Y-%m-%d")) - as.Date(dob_fix[k])) / 365
+}
+
+# Time Discrimination (revision R3): RatioTD missing or mistyped in the database replaced by the score
+# recomputed from the raw PsychoPy file (see R/00_rescore_TD_from_raw.R)
+td_fix <- read.csv(here("scoring/TD_RatioTD_rescored.csv"))
+td_fix <- td_fix[td_fix$action != "keep", ]
+dat$RatioTD[match(td_fix$Code, dat$Code)] <- td_fix$RatioTD_R3
+
+# Child questionnaire (revision R3): items OTm_12 and OTm_14 recoded for the affected children
+# (see R/00_recode_OTm_items12_14.R)
+otm_fix <- read.csv(here("scoring/OTm_items12_14_recoded.csv"))
+i <- match(otm_fix$Code, dat$Code)
+dat$OTm_12[i] <- otm_fix$OTm_12_R3
+dat$OTm_14[i] <- otm_fix$OTm_14_R3
 
 norms <- read_csv(NORMS_LOOKUP, show_col_types = FALSE)
 names(norms) <- normalize_names(names(norms))
@@ -177,13 +198,13 @@ if (!("TE_Barca_dd" %in% names(dat))) stop("Dataset missing TE_Barca_dd", call. 
 if (!("TE_Ladro_dd" %in% names(dat))) stop("Dataset missing TE_Ladro_dd", call. = FALSE)
 if (!("RatioTD" %in% names(dat))) stop("Dataset missing RatioTD", call. = FALSE)
 if (!("QSTp_Total_parent" %in% names(dat))) stop("Dataset missing QSTp_Total_parent", call. = FALSE)
-if (!("QSTp_Total_teacher" %in% names(dat))) stop("Dataset missing QSTp_Total_teacher", call. = FALSE)
+if (!("QSTm_Total_teacher" %in% names(dat))) stop("Dataset missing QSTm_Total_teacher", call. = FALSE)
 
 dat$TE_Barca_dd <- to_num(dat$TE_Barca_dd)
 dat$TE_Ladro_dd <- to_num(dat$TE_Ladro_dd)
 dat$RatioTD <- to_num(dat$RatioTD)
 dat$QSTp_Total_parent <- to_num(dat$QSTp_Total_parent)
-dat$QSTp_Total_teacher <- to_num(dat$QSTp_Total_teacher)
+dat$QSTm_Total_teacher <- to_num(dat$QSTm_Total_teacher)   # Milan teacher version (revision R3)
 
 # Child total: either OTm_total exists, or compute from OTm_1..OTm_16
 if (all(paste0("OTm_", 1:16) %in% names(dat))) {
@@ -245,7 +266,7 @@ z_td <- vapply(seq_len(n), function(i) lookup_z_aligned(norms, "TD", dat$Age[i],
 # Questionnaires
 z_child_total <- vapply(seq_len(n), function(i) lookup_z_aligned(norms, "OTm_total", dat$Age[i], dat$OTm_total[i]), numeric(1))
 z_parent      <- vapply(seq_len(n), function(i) lookup_z_aligned(norms, "QST_parent_total", dat$Age[i], dat$QSTp_Total_parent[i]), numeric(1))
-z_teacher     <- vapply(seq_len(n), function(i) lookup_z_aligned(norms, "QST_teacher_total", dat$Age[i], dat$QSTp_Total_teacher[i]), numeric(1))
+z_teacher     <- vapply(seq_len(n), function(i) lookup_z_aligned(norms, "QST_teacher_total", dat$Age[i], dat$QSTm_Total_teacher[i]), numeric(1))
 
 # TR items: z_aligned per duration, then m = mean(z) if complete
 tr_raw_mat <- as.data.frame(dat_norm_names[, tr_cols_norm, drop = FALSE])

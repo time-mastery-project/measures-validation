@@ -23,7 +23,29 @@ df <- data.frame(read_excel(here("data/Database_Time_16_05_25_PD_MI.xlsx")))
 dd <- data.frame(read_excel(here("data/Data_Dictionary.xlsx")))
 dd$Var_name <- gsub("[ °-]", ".", dd$Var_name)
 
-df <- df[!is.na(df$Class), ]  # consistent with your report pipeline
+df <- df[!is.na(df$Class), ]  # consistent with your report pipeline (N = 700)
+
+# Age correction (revision R3): two birth dates with a documented typo. The participant code contains
+# month and year of birth and matches the cohort of the class attended. Age recomputed from DOTcoll (days/365, as in the database).
+df$DOB <- as.Date(df$DOB)
+df$DOB[df$Code == "MCA816"] <- as.Date("2016-08-01")
+df$DOB[df$Code == "DCA913"] <- as.Date("2013-09-01")
+fix <- df$Code %in% c("MCA816", "DCA913")
+df$Age[fix] <- as.numeric(as.Date(df$DOTcoll[fix]) - df$DOB[fix]) / 365
+
+# Time Discrimination (revision R3): RatioTD missing or mistyped in the database replaced by the score
+# recomputed from the raw PsychoPy file (see R/00_rescore_TD_from_raw.R)
+td_fix <- read.csv(here("scoring/TD_RatioTD_rescored.csv"))
+td_fix <- td_fix[td_fix$action != "keep", ]
+df$RatioTD[match(td_fix$Code, df$Code)] <- td_fix$RatioTD_R3
+
+# Child questionnaire (revision R3): items OTm_12 and OTm_14 recoded for the affected children
+# (see R/00_recode_OTm_items12_14.R)
+otm_fix <- read.csv(here("scoring/OTm_items12_14_recoded.csv"))
+i <- match(otm_fix$Code, df$Code)
+df$OTm_12[i] <- otm_fix$OTm_12_R3
+df$OTm_14[i] <- otm_fix$OTm_14_R3
+
 dat <- df
 
 # -------------------------
@@ -62,17 +84,19 @@ fill_quantiles <- function(fit, ages, perc, qfun) {
 }
 
 # -------------------------
-# Child questionnaire OTm: total + subscales
+# Child questionnaire OTm: total only (revision R3: subscale norms removed)
+# TMOQ_c was administered in grades 3-5 only (ages 7.9-11.4, plus three children above 11.5),
+# so its norms are restricted to the ages represented in the data.
 # -------------------------
-dat$OTm_total       <- rowSums(dat[, paste0("OTm_", 1:16)], na.rm = FALSE)
-dat$OTm_orientation <- rowSums(dat[, paste0("OTm_", 1:10)], na.rm = FALSE)  # “Time Orientation/Knowledge” split in your docs
-dat$OTm_management  <- rowSums(dat[, paste0("OTm_", 11:16)], na.rm = FALSE)
+ageBrack_OTm <- ageBrack[ageBrack >= 8 & ageBrack <= 11.5]
+
+dat$OTm_total <- rowSums(dat[, paste0("OTm_", 1:16)], na.rm = FALSE)
 
 fit_OTm <- list()
 norms_OTm_19 <- list()
 norms_OTm_5_95 <- list()
 
-otm_specs <- list(OTm_total = 16, OTm_orientation = 10, OTm_management = 6)
+otm_specs <- list(OTm_total = 16)
 
 for (nm in names(otm_specs)) {
   bd <- otm_specs[[nm]]
@@ -87,12 +111,12 @@ for (nm in names(otm_specs)) {
   )
   
   norms_OTm_19[[nm]] <- fill_quantiles(
-    fit_OTm[[nm]], ageBrack, perc_list_19,
+    fit_OTm[[nm]], ageBrack_OTm, perc_list_19,
     qfun = function(pa) qBB(p = perc_list_19, mu = pa$mu, sigma = pa$sigma, bd = bd)
   )
   
   norms_OTm_5_95[[nm]] <- fill_quantiles(
-    fit_OTm[[nm]], ageBrack, perc_list_5_95,
+    fit_OTm[[nm]], ageBrack_OTm, perc_list_5_95,
     qfun = function(pa) qBB(p = perc_list_5_95, mu = pa$mu, sigma = pa$sigma, bd = bd)
   )
 }
@@ -100,8 +124,10 @@ for (nm in names(otm_specs)) {
 # -------------------------
 # Parent / Teacher totals (use totals already in dataset)
 # -------------------------
+# Parent = Padua version (QSTp, mixed wording, negative items reversed in the total).
+# Teacher = Milan version (QSTm, all items positively keyed), the version analysed in the paper (revision R3).
 stopifnot("QSTp_Total_parent" %in% names(dat))
-stopifnot("QSTp_Total_teacher" %in% names(dat))
+stopifnot("QSTm_Total_teacher" %in% names(dat))
 
 fit_QSTp <- gamlss(
   cbind(QSTp_Total_parent, 30 - QSTp_Total_parent) ~ pbm(Age),
@@ -112,10 +138,10 @@ fit_QSTp <- gamlss(
 )
 
 fit_QSTt <- gamlss(
-  cbind(QSTp_Total_teacher, 30 - QSTp_Total_teacher) ~ pbm(Age),
+  cbind(QSTm_Total_teacher, 30 - QSTm_Total_teacher) ~ pbm(Age),
   sigma.fo = ~ pbm(Age),
   family = BB,
-  data = dat[!is.na(dat$QSTp_Total_teacher), c("Age", "QSTp_Total_teacher")],
+  data = dat[!is.na(dat$QSTm_Total_teacher), c("Age", "QSTm_Total_teacher")],
   trace = FALSE
 )
 
@@ -263,10 +289,8 @@ saveRDS(tabList_core, here("scoring/normPercTabs.RDS"))
 # (2) Expanded object (for Shiny + manual conversion needs)
 direction <- c(
   OTm_total = "higher_better",
-  OTm_orientation = "higher_better",
-  OTm_management = "higher_better",
   QSTp_Total_parent = "higher_better",
-  QSTp_Total_teacher = "higher_better",
+  QSTm_Total_teacher = "higher_better",
   TD = "lower_better",
   TE_Barca_dd = "lower_better",
   TE_Ladro_dd = "lower_better",
@@ -284,8 +308,6 @@ tabList_full <- list(
   ),
   # questionnaires
   OTm_total       = norms_OTm_19$OTm_total,
-  OTm_orientation = norms_OTm_19$OTm_orientation,
-  OTm_management  = norms_OTm_19$OTm_management,
   QST_parent_total  = norms_QSTp_19,
   QST_teacher_total = norms_QSTt_19,
   
@@ -299,9 +321,7 @@ tabList_full <- list(
   
   # optional: descriptive percentiles (paper sentence) for questionnaires if you want
   descriptive_5_95 = list(
-    OTm_total = norms_OTm_5_95$OTm_total,
-    OTm_orientation = norms_OTm_5_95$OTm_orientation,
-    OTm_management = norms_OTm_5_95$OTm_management
+    OTm_total = norms_OTm_5_95$OTm_total
   )
 )
 

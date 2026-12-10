@@ -1,2 +1,2 @@
-data_file,N_used,rho_alpha,omega_total,SD_SoTQ,SEM,zcrit90,halfwidth90,rho_used,rho_source,R_source,N_total,N_complete6,N_pairwise_min,N_pairwise_median
-Database_Time_17.07.25_PD&MI.xlsx,415,0.6127174174614444,0.6220892713708098,15,9.22116662584338,1.6448536269514715,15.167469369242347,0.6220892713708098,omega_total,pairwise,729,84,123,415
+data_file,N_used,rho_alpha,omega_total,SD_SoTQ,SEM,zcrit90,halfwidth90
+Database_Time_16_05_25_PD_MI.xlsx,244,0.5507874268310269,0.5585943261560725,15,10.053498344507693,1.645,16.538004776715155
